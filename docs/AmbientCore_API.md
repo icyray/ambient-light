@@ -1,6 +1,6 @@
 # AmbientCore — 原生核心 C ABI
 
-> **当前 ABI 版本：1.6.0**（`AC_Version()` 返回 `(major << 16) | (minor << 8) | patch`）
+> **当前 ABI 版本：1.7.0**（`AC_Version()` 返回 `(major << 16) | (minor << 8) | patch`）
 > 规范定义以 `native/AmbientCore/AmbientCore.h` 为准；本文解释**契约与行为**，两者不一致时以头文件为准。
 
 `AmbientCore.dll` 是应用的唯一"脏活承担者"：屏幕采集、GPU 取色、颜色链、串口协议、音频包络、
@@ -153,6 +153,11 @@ typedef struct ACConfig {
     //   1 = 抑制闪光（整帧平均亮度的突变限幅）  2 = 1 + 时域柔和（逐灯逐通道指数平均，轻微拖影）
     int32_t  chaseSmoothMode;
 
+    // HDR 桌面 SDR 归一化：1 = 开（默认），0 = 关。开时允许向系统要 FP16 表面，
+    // HDR/广色域桌面上先把线性 scRGB 除以 SDR 白电平再编码成 sRGB（见 §3.10）；
+    // 关 = 只取 BGRA8，行为与 v1.6 及更早完全一致。
+    int32_t  hdrNormalize;
+
     uint32_t reserved[8];       // 必须置 0（任何非零 → 参数无效）
 } ACConfig;
 
@@ -214,6 +219,10 @@ extern "C" {
 
 // 版本：(major << 16) | (minor << 8) | patch
 AC_API uint32_t   AC_Version(void);
+
+// sizeof(ACConfig)：给语言绑定自检布局用。与调用方算出来的值不一致，说明
+// 头文件与 DLL 不是同一代 —— 应在初始化阶段直接失败，而不是等配置"写进去像没生效"。
+AC_API uint32_t   AC_ConfigSize(void);
 
 // 生命周期（单设备接口 = slot 0）
 AC_API int32_t    AC_Start(const ACConfig* cfg);     // 异步：立即返回，状态经 GetStatus 推进
@@ -297,6 +306,7 @@ AC_Start ──► STARTING ──握手成功──► RUNNING ──► RUNNIN
 | `baudRate` | 9600..4000000 |
 | `audioSource` | 0..2；`audioGain` 0.1..5.0；`audioRelease` 0.05..1.0；`audioGate` 0..0.1；`audioBass`/`audioSoft` 0..1 |
 | `ledRotate` | ±`N*12/100`（`N<10` → 0） |
+| `hdrNormalize` | 布尔；改它会**重建采集会话**（换表面格式），不能热改 |
 | `reserved[]` | 任何非零 → 错误码 1 |
 
 `structSize` 必须精确等于 `sizeof(ACConfig)`，否则返回错误码 1。
@@ -408,6 +418,29 @@ AC_Start ──► STARTING ──握手成功──► RUNNING ──► RUNNIN
   于是会自动落到另一根灯带；若候选全被占用，则持续 `DEV_LOST` 重试，前者停止后接管。
 - ⚠️ "哪个设备行对应哪根物理灯带"取决于枚举顺序 —— **UI 应为每台设备保存 `comPort` 以避免歧义**。
 
+### 3.10 HDR 桌面下的 SDR 归一化
+
+**问题**：系统开着 HDR / 广色域（Advanced Color）时，桌面是以**线性 scRGB（FP16）**合成的，
+SDR 白不再等于 1.0，而是等于用户在"Windows HDR → SDR 内容亮度"里设的值
+（`DISPLAYCONFIG_SDR_WHITE_LEVEL`，scRGB 标量通常在 1.0~3.0，即 80~240 nit）。
+只接受 `B8G8R8A8_UNORM` 的老式复制 API 在这种桌面上是**靠裁剪**得到 SDR 的 ——
+线性亮度大约 40% 以上会一起撞白，表现为**整幅过曝、发白、饱和度下降**（SDR 内容也受牵连）。
+
+**做法**（`hdrNormalize = 1`，默认）：
+
+1. 申请复制时把格式表给成 `[R16G16B16A16_FLOAT, B8G8R8A8_UNORM]`（`IDXGIOutput5::DuplicateOutput1`）；
+   SDR 桌面仍然拿到 BGRA8，**走原路径、逐字节不变**。
+2. 拿到 FP16 表面时，逐采样点做 `clamp(v / sdrWhiteScale)` 再走 sRGB 传递函数，
+   其中 `sdrWhiteScale = max(1.0, SDR白电平 / 80nit)`，每 1 秒重读一次（跟随滑杆）。
+3. 表面格式**由第一帧纹理的 `GetDesc()` 判定**，不靠"我请求过 FP16"猜 —— 显示模式格式（`ModeDesc`）
+   不是纹理格式，这一点历史上踩过。
+
+**语义边界**：这是"把 SDR 内容还原成它本来的样子"，**不是** HDR 还原。
+真正高于 SDR 白的内容（HDR 游戏高光、HDR 影片）仍会在 1.0 处裁掉 —— 灯带本身只有 8bit。
+因此关掉 HDR 与开着 HDR 看 SDR 内容时，取色结果应当基本一致；这就是验收标准。
+
+**逃生门**：`hdrNormalize = 0` 时完全走老接口（不申请 FP16），行为与 v1.6 一致。
+
 ---
 
 ## 4. C# 侧映射
@@ -418,6 +451,7 @@ internal static partial class AmbientCore
     private const string Lib = "AmbientCore.dll";
 
     [LibraryImport(Lib)] private static partial uint AC_Version();
+    [LibraryImport(Lib)] private static partial uint AC_ConfigSize();   // 与 Marshal.SizeOf<ACConfig>() 对账
     [LibraryImport(Lib)] private static partial int  AC_Start(ref ACConfig cfg);
     [LibraryImport(Lib)] private static partial void AC_Stop();
     [LibraryImport(Lib)] private static partial int  AC_SetConfig(ref ACConfig cfg);
