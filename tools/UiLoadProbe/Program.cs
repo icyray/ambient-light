@@ -18,6 +18,7 @@
 // 注意: 只 new App() 不 Run() —— OnStartup (单例守卫/托盘/主窗/核心) 不会触发。
 // WPF 控件必须在 STA 线程创建 → 全部工作放 STA 线程执行。
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Windows;
 using System.Windows.Controls;
@@ -295,8 +296,13 @@ static void Run()
         int vmaj = (int)((v >> 16) & 0xFF), vmin = (int)((v >> 8) & 0xFF), vpat = (int)(v & 0xFF);
         var (rmaj, rmin) = AmbientCore.RequiredAbi;
         bool abiOk = vmaj == rmaj && vmin >= rmin;
+        int cfgManaged = Marshal.SizeOf<AmbientLight.Interop.ACConfig>();
+        uint cfgNative = AmbientCore.ConfigSize();
+        bool cfgOk = (uint)cfgManaged == cfgNative;
         Console.WriteLine((abiOk ? "OK   " : "FAIL ") +
                           $"AmbientCore v{vmaj}.{vmin}.{vpat}, 托管侧要求 >= {rmaj}.{rmin} = {abiOk}");
+        Console.WriteLine((cfgOk ? "OK   " : "FAIL ") +
+                          $"ACConfig 布局一致: 托管 {cfgManaged}B / native {cfgNative}B = {cfgOk}");
     }
     catch (Exception ex)
     {
@@ -652,6 +658,25 @@ static void Run()
     bool verLinkOk = verLink?.NavigateUri?.AbsoluteUri == AmbientLight.Services.UpdateChecker.RepoUrl;
     Console.WriteLine((verLinkOk ? "OK   " : "FAIL ") +
                       $"页脚版本号可点到仓库 = {verLinkOk} ({verLink?.NavigateUri})");
+
+    // v1.7: HDR 桌面归一化 —— 开关存在 + 配置↔控件往返 + 配置真的进了 ACConfig
+    var hdrToggle = advanced.FindName("HdrNormToggle") as Wpf.Ui.Controls.ToggleSwitch;
+    bool hdrOrig = AmbientLight.Services.ConfigStore.Device.HdrNormalize;
+    bool hdrFollows = false;
+    if (hdrToggle is not null)
+    {
+        AmbientLight.Services.ConfigStore.Device.HdrNormalize = !hdrOrig;
+        advanced.BuildForProbe();
+        hdrFollows = (advanced.FindName("HdrNormToggle") as Wpf.Ui.Controls.ToggleSwitch)?.IsChecked == !hdrOrig;
+        AmbientLight.Services.ConfigStore.Device.HdrNormalize = hdrOrig;
+        advanced.BuildForProbe();
+    }
+    int hdrCore = AmbientLight.Services.ConfigStore.Device.ToCoreConfig().hdrNormalize;
+    int hdrDefault = AmbientLight.Interop.ACConfig.CreateDefault().hdrNormalize;
+    Console.WriteLine((hdrToggle is not null && hdrFollows ? "OK   " : "FAIL ") +
+                      $"「HDR 桌面颜色校正」开关存在且跟随配置 = {hdrToggle is not null}/{hdrFollows}");
+    Console.WriteLine((hdrCore == (hdrOrig ? 1 : 0) && hdrDefault == 1 ? "OK   " : "FAIL ") +
+                      $"HDR 归一化 配置→ACConfig = {hdrCore}, 默认 = {hdrDefault}");
 
     bool restoreInExpander = false;
     if (advanced.FindName("RestoreDefaultsBtn") is FrameworkElement restoreBtn)

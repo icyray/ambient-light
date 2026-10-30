@@ -3,6 +3,7 @@
 #include <windows.h>
 #include <d3d11.h>
 #include <dxgi1_2.h>
+#include <dxgi1_5.h>
 #include <wrl/client.h>
 #include <cstdint>
 #include <string>
@@ -35,6 +36,9 @@ struct Params {
     int  ledRotate     = 0;     // 灯序偏移: LED i 用段 (i+rotate) mod N 的取色区 (已钳制)
     bool blackbars     = true;
     int  barlevel      = 3;
+    // HDR 桌面 SDR 归一化: 开 = 向系统要 FP16 表面, 再按 SDR 白电平还原成 SDR (见 capture.cpp);
+    // 关 = 只要 BGRA8, 行为与旧版完全一致。
+    bool hdrNormalize  = true;
 };
 
 class CaptureSession {
@@ -90,6 +94,7 @@ public:
 private:
     bool PickOutput(const Params& p, int* fallback);
     HRESULT CreateDuplication();
+    void RefreshWhiteScale(bool force);
     bool CompileShader();
     bool RecreateResources();     // 依赖 leds/布局/等级的全部 GPU 资源
     void ComputeTaps(const Params& p);
@@ -108,7 +113,14 @@ private:
 
     Params p_{};                  // 生效参数
     int W_ = 0, H_ = 0;
-    bool hdr_ = false;
+    // 表面格式: 只有 DuplicateOutput1 + HDR 桌面才可能是 FP16 (线性 scRGB), 其余都是 BGRA8。
+    // 懒判定: 第一帧拿到纹理时读一次 GetDesc, 不靠"我请求过 FP16"来猜。
+    bool fp16_ = false;
+    bool fmtKnown_ = false;
+    float whiteScale_ = 1.0f;     // scRGB → SDR 的除数 (SDR 白电平 / 80nit); 1.0 = 不用除
+    uint32_t whiteRaw_ = 0;       // 原始 DISPLAYCONFIG_SDR_WHITE_LEVEL (日志用)
+    ULONGLONG whiteCheckedMs_ = 0;
+    std::wstring gdiName_;        // "\\.\DISPLAY1", 查 SDR 白电平用
     int  tapsX_ = 8, tapsY_ = 8;
     int  margins_[4] = { 5, 5, 5, 5 };   // {底,右,顶,左}, 厂商初始 5
     std::vector<Float4> rects_;

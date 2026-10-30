@@ -19,6 +19,13 @@
                         VerticalAlignment="Center" ValueChanged="OnMinBrightnessChanged" />
             </StackPanel>
         </controls:SettingRow>
+        <!-- HDR 桌面颜色校正 (v1.7): 默认开。它只影响"HDR 桌面下把桌面还原成 SDR 再取色",
+             SDR 桌面走的是同一条 BGRA8 老路径, 逐字节不变。 -->
+        <controls:SettingRow Margin="0,0,0,4" Icon="{ui:SymbolIcon BrightnessHigh24}"
+                             Title="{DynamicResource Adv.HdrNorm.Title}"
+                             Description="{DynamicResource Adv.HdrNorm.Desc}">
+            <ui:ToggleSwitch x:Name="HdrNormToggle" Margin="0,0,10,0" Click="OnHdrNormChanged" />
+        </controls:SettingRow>
         <ui:CardExpander Margin="0,0,0,4" Icon="{ui:SymbolIcon ColorBackground24}" ContentPadding="0">
             <ui:CardExpander.Header>
                 <Grid>

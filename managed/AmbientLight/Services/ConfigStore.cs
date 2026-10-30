@@ -88,6 +88,8 @@ public sealed class DeviceSettings
     public int WaitDispPolicy { get; set; } = 2;
     public bool Colorfix { get; set; } = false;
     [Round(2)] public double Sfloor { get; set; } = 24.0;      // 8bit 门限语义, 整数即可
+    // v1.7: HDR 桌面 SDR 归一化 (默认开)。关掉 = 只取 BGRA8, 与旧版行为一致
+    public bool HdrNormalize { get; set; } = true;
 
     // v1.3 拾音 (M3): 对齐 ACConfig.audio* 字段
     public int AudioSource { get; set; } = 0;          // 0=系统声音(主机拾音) 1=MCU 自拾音
@@ -137,6 +139,7 @@ public sealed class DeviceSettings
         c.waitDispPolicy = WaitDispPolicy;
         c.colorfix = Colorfix ? 1 : 0;
         c.sfloor = Sfloor;
+        c.hdrNormalize = HdrNormalize ? 1 : 0;
         c.audioSource = AudioSource;
         c.audioGain = AudioGain;
         c.audioRelease = AudioRelease;
@@ -182,6 +185,7 @@ public sealed class DeviceSettings
         WaitDispPolicy = c.waitDispPolicy;
         Colorfix = c.colorfix != 0;
         Sfloor = c.sfloor;
+        HdrNormalize = c.hdrNormalize != 0;
         AudioSource = c.audioSource;
         AudioGain = c.audioGain;
         AudioRelease = c.audioRelease;

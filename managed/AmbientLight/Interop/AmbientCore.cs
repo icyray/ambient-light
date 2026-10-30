@@ -12,7 +12,7 @@ public static unsafe partial class AmbientCore
     /// <summary>本托管代码编译时对齐的 native ABI 版本 (major, minor)。
     /// **v1.5 起 `ACMonitorInfo.adapter` 从 32 加宽到 64** —— 这是布局变更, 用旧 DLL 会读到
     /// 错位的分辨率/适配器(静默出错, 不抛异常)。探针用 `AC_Version()` 核对, 防止旁边躺着一个旧 DLL。</summary>
-    public static readonly (int Major, int Minor) RequiredAbi = (1, 6);   // v1.6: ACConfig 增补 chase*
+    public static readonly (int Major, int Minor) RequiredAbi = (1, 7);   // v1.7: ACConfig 增补 hdrNormalize
 
     // ---- 常量 (与 AmbientCore.h 对齐) ----
     public const int MaxMonitors = 8;
@@ -53,6 +53,9 @@ public static unsafe partial class AmbientCore
     // ---- 原生导出 ----
     [LibraryImport(Lib)]
     private static partial uint AC_Version();
+
+    [LibraryImport(Lib)]
+    private static partial uint AC_ConfigSize();
 
     [LibraryImport(Lib)]
     private static partial int AC_Start(ref ACConfig cfg);
@@ -99,6 +102,9 @@ public static unsafe partial class AmbientCore
 
     // ---- 友好封装 ----
     public static uint Version() => AC_Version();
+
+    /// <summary>native 的 sizeof(ACConfig), 与 <c>Marshal.SizeOf&lt;ACConfig&gt;()</c> 对账用。</summary>
+    public static uint ConfigSize() => AC_ConfigSize();
 
     public static int Start(ref ACConfig cfg) => AC_Start(ref cfg);
 
@@ -234,6 +240,7 @@ public unsafe struct ACConfig
     public fixed byte audioOutDevId[64];        // 回环源目标输出端点, 空=跟随默认
     public int ledRotate;                       // v1.4: 灯序偏移 (核心再钳 ±灯数12%), 默认 0
     public int chaseSmoothMode;                 // v1.6: 追光柔化平滑档: 0=关(默认)/1=抑制闪光/2=+时域柔和
+    public int hdrNormalize;                    // v1.7: HDR 桌面 SDR 归一化 (默认 1); 0=只要 BGRA8
     public fixed uint reserved[8];
 
     public string ComPort
@@ -341,6 +348,7 @@ public unsafe struct ACConfig
         audioSoft = 0.5,
         ledRotate = 0,
         chaseSmoothMode = 0,
+        hdrNormalize = 1,
     };
 }
 

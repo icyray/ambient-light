@@ -24,8 +24,24 @@ cbuffer P : register(b0) {
     uint N; uint TX; uint TY; uint HDR;
     uint TEST; uint BLvl; uint Wpx; uint Hpx;
     uint4 Margs;                                    // 黑边 margin: x=底 y=右 z=顶 w=左
-    uint pad0; uint pad1; uint pad2; uint pad3;
+    float WS;                                       // SDR 白电平 (scRGB 标量; 1.0 = 不用除)
+    uint pad1; uint pad2; uint pad3;
 };
+
+// 取一个像素并统一成 sRGB 语义:
+//   · BGRA8 表面本身就是 sRGB 编码 → 原样返回 (与旧版逐字节一致)
+//   · FP16 表面是线性 scRGB (SDR 白不在 1.0, 而是 = 用户设的"SDR 内容亮度"): 先除以白电平, 再编码
+// 这样两种桌面下"同一个像素"喂给颜色链的值相同 —— 归一化只发生在这里。
+float3 ToSrgb(float3 c)
+{
+    if (!HDR) return c;
+    c = saturate(c / max(WS, 1e-4));
+    float3 lo = c * 12.92;
+    float3 hi = 1.055 * pow(max(c, 1e-8), 1.0 / 2.4) - 0.055;
+    return lerp(hi, lo, step(c, 0.0031308));
+}
+
+float3 Sample(int x, int y) { return ToSrgb(DeskTex.Load(int3(x, y, 0)).rgb); }
 
 [numthreads(64,1,1)]
 void main(uint3 tid : SV_DispatchThreadID)
@@ -44,8 +60,8 @@ void main(uint3 tid : SV_DispatchThreadID)
             for (uint x = 0u; x < Wpx; x += 30u) {
                 int yC = (side == 0u) ? (int)(Hpx - cand) : (int)cand;
                 int yU = (side == 0u) ? (int)(Hpx - m)    : (int)m;
-                float3 cc = DeskTex.Load(int3((int)x, yC, 0)).rgb * 255.0f;
-                float3 cu = DeskTex.Load(int3((int)x, yU, 0)).rgb * 255.0f;
+                float3 cc = Sample((int)x, yC) * 255.0f;
+                float3 cu = Sample((int)x, yU) * 255.0f;
                 if (cc.r > BLvl || cc.g > BLvl || cc.b > BLvl) found = 1.0f;
                 if (cu.r > BLvl || cu.g > BLvl || cu.b > BLvl) allB = 0.0f;
             }
@@ -53,8 +69,8 @@ void main(uint3 tid : SV_DispatchThreadID)
             for (uint y = 0u; y < Hpx; y += 30u) {
                 int xC = (side == 1u) ? (int)(Wpx - cand) : (int)cand;
                 int xU = (side == 1u) ? (int)(Wpx - m)    : (int)m;
-                float3 cc = DeskTex.Load(int3(xC, (int)y, 0)).rgb * 255.0f;
-                float3 cu = DeskTex.Load(int3(xU, (int)y, 0)).rgb * 255.0f;
+                float3 cc = Sample(xC, (int)y) * 255.0f;
+                float3 cu = Sample(xU, (int)y) * 255.0f;
                 if (cc.r > BLvl || cc.g > BLvl || cc.b > BLvl) found = 1.0f;
                 if (cu.r > BLvl || cu.g > BLvl || cu.b > BLvl) allB = 0.0f;
             }
@@ -69,8 +85,7 @@ void main(uint3 tid : SV_DispatchThreadID)
         float v = r.y + (r.w - r.y) * ((float)y + 0.5f) / TY;
         for (uint x = 0; x < TX; x++) {
             float u = r.x + (r.z - r.x) * ((float)x + 0.5f) / TX;
-            float3 c = DeskTex.Load(int3((int)u, (int)v, 0)).rgb;
-            if (HDR) c = pow(saturate(c), 1.0f / 2.2f);   // FP16 线性 -> sRGB 近似
+            float3 c = Sample((int)u, (int)v);
             acc += c;
         }
     }
@@ -241,6 +256,45 @@ bool CaptureSession::PickOutput(const Params& p, int* fallback)
     return true;
 }
 
+// SDR 白电平 → scRGB 除数。
+// DISPLAYCONFIG_SDR_WHITE_LEVEL 的单位是 1/1000 nit, 而 scRGB 的 1.0 = 80 nit,
+// 所以 scale = (raw / 1000) / 80。取不到 / 数值离谱时退回 1.0 (不除) ——
+// 宁可"没修正"也不要整体压暗或爆亮。
+static float QuerySdrWhiteScale(const std::wstring& gdi, uint32_t* rawOut)
+{
+    if (rawOut) *rawOut = 0;
+    UINT32 pathCount = 0, modeCount = 0;
+    if (GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &pathCount, &modeCount) != ERROR_SUCCESS)
+        return 1.0f;
+    std::vector<DISPLAYCONFIG_PATH_INFO> paths(pathCount);
+    std::vector<DISPLAYCONFIG_MODE_INFO> modes(modeCount);
+    if (QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, &pathCount, paths.data(),
+                           &modeCount, modes.data(), nullptr) != ERROR_SUCCESS)
+        return 1.0f;
+
+    for (UINT32 i = 0; i < pathCount; i++) {
+        DISPLAYCONFIG_SOURCE_DEVICE_NAME src{};
+        src.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME;
+        src.header.size = sizeof(src);
+        src.header.adapterId = paths[i].sourceInfo.adapterId;
+        src.header.id = paths[i].sourceInfo.id;
+        if (DisplayConfigGetDeviceInfo(&src.header) != ERROR_SUCCESS) continue;
+        if (gdi != src.viewGdiDeviceName) continue;
+
+        DISPLAYCONFIG_SDR_WHITE_LEVEL wl{};
+        wl.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_SDR_WHITE_LEVEL;
+        wl.header.size = sizeof(wl);
+        wl.header.adapterId = paths[i].targetInfo.adapterId;
+        wl.header.id = paths[i].targetInfo.id;
+        if (DisplayConfigGetDeviceInfo(&wl.header) != ERROR_SUCCESS) return 1.0f;
+        if (rawOut) *rawOut = wl.SDRWhiteLevel;
+
+        float scale = (float)wl.SDRWhiteLevel / 1000.0f / 80.0f;
+        return (scale >= 1.0f && scale <= 8.0f) ? scale : 1.0f;
+    }
+    return 1.0f;
+}
+
 HRESULT CaptureSession::CreateDuplication()
 {
     UINT flags = D3D11_CREATE_DEVICE_BGRA_SUPPORT;
@@ -250,14 +304,56 @@ HRESULT CaptureSession::CreateDuplication()
     if (FAILED(hr)) return hr;
     ComPtr<IDXGIOutput1> out1;
     if (FAILED(output_.As(&out1))) return E_FAIL;
-    hr = out1->DuplicateOutput(device_.Get(), &dup_);
-    if (FAILED(hr)) return hr;
+
+    DXGI_OUTPUT_DESC od{};
+    if (SUCCEEDED(output_->GetDesc(&od))) gdiName_ = od.DeviceName;
+
+    dup_.Reset();
+    // 先试 DuplicateOutput1 (Win10 1703+ / DXGI 1.5): 格式表把 FP16 放前面 —— HDR 桌面会
+    // 给我们线性 scRGB, SDR 桌面则回落到 BGRA8 (于是仍是旧行为)。
+    // 关掉归一化开关时直接走老接口, 保证"关 = 和以前完全一样"。
+    if (p_.hdrNormalize) {
+        ComPtr<IDXGIOutput5> out5;
+        if (SUCCEEDED(output_.As(&out5))) {
+            DXGI_FORMAT fmts[2] = { DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_FORMAT_B8G8R8A8_UNORM };
+            if (FAILED(out5->DuplicateOutput1(device_.Get(), 0, 2, fmts, &dup_)))
+                dup_.Reset();
+        }
+    }
+    if (!dup_) {
+        hr = out1->DuplicateOutput(device_.Get(), &dup_);
+        if (FAILED(hr)) return hr;
+    }
+
     DXGI_OUTDUPL_DESC ddesc{};
     dup_->GetDesc(&ddesc);
-    hdr_ = ddesc.ModeDesc.Format == DXGI_FORMAT_R16G16B16A16_FLOAT;
     W_ = (int)ddesc.ModeDesc.Width;
     H_ = (int)ddesc.ModeDesc.Height;
+    // 表面格式**不在这里猜**: ModeDesc 描述的是显示模式, 不是纹理格式 (旧代码就栽在这)。
+    // 第一帧在 Step 里读纹理的 GetDesc 定稿。
+    fp16_ = false;
+    fmtKnown_ = false;
+    whiteScale_ = 1.0f;
+    whiteRaw_ = 0;
+    whiteCheckedMs_ = 0;
     return S_OK;
+}
+
+void CaptureSession::RefreshWhiteScale(bool force)
+{
+    if (!fp16_ || gdiName_.empty()) { whiteScale_ = 1.0f; return; }
+    ULONGLONG now = GetTickCount64();
+    if (!force && now - whiteCheckedMs_ < 1000) return;   // 1s 节流: 跟着"SDR 内容亮度"滑杆走
+    whiteCheckedMs_ = now;
+
+    uint32_t raw = 0;
+    float scale = QuerySdrWhiteScale(gdiName_, &raw);
+    if (scale != whiteScale_ || raw != whiteRaw_) {
+        ACLOGI("capture: HDR 桌面归一化 sdrWhite=%u -> scale=%.3f", raw, scale);
+        whiteScale_ = scale;
+        whiteRaw_ = raw;
+        PushRects();
+    }
 }
 
 bool CaptureSession::CompileShader()
@@ -346,10 +442,11 @@ void CaptureSession::PushRects()
 {
     ctx_->UpdateSubresource(rectBuf_.Get(), 0, nullptr, rects_.data(), 0, 0);
     UINT cb[16] = {};
-    cb[0] = p_.leds; cb[1] = (UINT)tapsX_; cb[2] = (UINT)tapsY_; cb[3] = hdr_ ? 1u : 0u;
+    cb[0] = p_.leds; cb[1] = (UINT)tapsX_; cb[2] = (UINT)tapsY_; cb[3] = fp16_ ? 1u : 0u;
     cb[4] = 0; cb[5] = (UINT)p_.barlevel; cb[6] = (UINT)W_; cb[7] = (UINT)H_;
     cb[8] = (UINT)margins_[0]; cb[9] = (UINT)margins_[1];
     cb[10] = (UINT)margins_[2]; cb[11] = (UINT)margins_[3];
+    memcpy(&cb[12], &whiteScale_, sizeof(float));       // cbuffer 里的 float WS (偏移 48B)
     ctx_->UpdateSubresource(cbParams_.Get(), 0, nullptr, cb, 0, 0);
 }
 
@@ -394,6 +491,12 @@ void CaptureSession::Destroy()
     output_.Reset();
     adapter_.Reset();
     W_ = H_ = 0;
+    fp16_ = false;
+    fmtKnown_ = false;
+    whiteScale_ = 1.0f;
+    whiteRaw_ = 0;
+    whiteCheckedMs_ = 0;
+    gdiName_.clear();
     allBlack_ = false;
     hadUpdate_ = false;
     lastPresent_ = 0;
@@ -467,6 +570,20 @@ CaptureSession::StepResult CaptureSession::Step(uint32_t timeoutMs, Float4* cols
     {
         ComPtr<ID3D11Texture2D> tex;
         res.As(&tex);
+
+        // 表面格式懒判定 (每会话一次): 只有 FP16 才需要归一化, 判定依据是**纹理**格式。
+        if (!fmtKnown_ && tex) {
+            D3D11_TEXTURE2D_DESC td{};
+            tex->GetDesc(&td);
+            fp16_ = td.Format == DXGI_FORMAT_R16G16B16A16_FLOAT;
+            fmtKnown_ = true;
+            ACLOGI("capture: surface = %s", fp16_ ? "FP16 (scRGB, 归一化开启)" : "BGRA8 (sRGB)");
+            PushRects();                 // 先把 HDR/WS 写进常量缓冲
+            RefreshWhiteScale(true);     // 白电平不为 1 时会再 Push 一次
+        } else if (fp16_) {
+            RefreshWhiteScale(false);    // 1s 节流: 用户拖"SDR 内容亮度"时跟着变
+        }
+
         ComPtr<ID3D11ShaderResourceView> deskSRV;
         // duplication 纹理通常自带 SRV bind; 失败则 CopyResource 到自有纹理
         if (FAILED(device_->CreateShaderResourceView(tex.Get(), nullptr, &deskSRV))) {

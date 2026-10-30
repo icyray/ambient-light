@@ -49,7 +49,7 @@ namespace {
 static const PROPERTYKEY kPKEY_Name = { { 0xa45c254e, 0xdf1c, 0x4efd,
                                           { 0x80, 0x20, 0x67, 0xd1, 0x46, 0xa8, 0x50, 0xe0 } }, 14 };
 
-constexpr uint32_t kVersion = (1u << 16) | (6u << 8) | 0u;   // 1.6.0 (ACConfig 增补 chaseSmoothMode)
+constexpr uint32_t kVersion = (1u << 16) | (7u << 8) | 0u;   // 1.7.0 (ACConfig 增补 hdrNormalize)
 
 // ================= 淡入淡出 / 平滑参数 (要微调就改这一块) =================
 // 观感含义: 淡入 = 灯"亮起来"的过程, 淡出 = 灯"灭下去"的过程。调大 = 更慢更柔, 调小 = 更干脆。
@@ -188,6 +188,7 @@ ACConfig DefaultConfig()
     c.audioFollowVolume = 0;
     c.audioSoft = 0.5;
     c.chaseSmoothMode = 0;      // v1.6: 追光柔化平滑默认**关** (保持原样的高刷跟屏感)
+    c.hdrNormalize = 1;         // v1.7: HDR 桌面 SDR 归一化默认**开** (见 capture.cpp ToSrgb)
     return c;
 }
 
@@ -383,6 +384,7 @@ int ValidateConfig(const ACConfig* in, ACConfig* out)
     out->waitDispPolicy = std::clamp(out->waitDispPolicy, 0, 2);
     out->colorfix     = out->colorfix ? 1 : 0;
     out->sfloor       = std::clamp(out->sfloor, 0.0, 255.0);
+    out->hdrNormalize = out->hdrNormalize ? 1 : 0;
     out->baudRate     = std::clamp(out->baudRate, 9600u, 4000000u);
     out->comPort[AC_PORT_LEN - 1] = 0;
     out->audioSource  = std::clamp(out->audioSource, 0, 2);   // 0=回环 1=MCU 自拾音 2=麦克风
@@ -550,6 +552,7 @@ void CoreLoopInner(Sess* g)
         p.taps = c.taps;
         p.smoothing = c.smoothing;
         p.ledRotate = c.ledRotate;
+        p.hdrNormalize = c.hdrNormalize != 0;
         p.blackbars = c.blackBars != 0;
         p.barlevel = c.blackBarLevel;
         return p;
@@ -907,6 +910,12 @@ void CoreLoopInner(Sess* g)
             if (nc.monitorIndex != applied.monitorIndex) {
                 ACLOGI("config: monitor %d -> %d, rebuild capture",
                        applied.monitorIndex, nc.monitorIndex);
+                cap.Destroy(); capValid = false;
+            }
+            if (nc.hdrNormalize != applied.hdrNormalize) {
+                // 换表面格式必须重建 Duplication (不能热改), 与换显示器同级
+                ACLOGI("config: hdrNormalize %d -> %d, rebuild capture",
+                       applied.hdrNormalize, nc.hdrNormalize);
                 cap.Destroy(); capValid = false;
             }
             bool layoutChanged =
@@ -1460,6 +1469,7 @@ void StopSlotLocked(uint32_t slot)
 // ======================================================================
 
 AC_API uint32_t AC_Version(void) { return kVersion; }
+AC_API uint32_t AC_ConfigSize(void) { return (uint32_t)sizeof(ACConfig); }
 
 // ---- 兼容别名: 单设备 = slot 0 ----------------------------------------
 AC_API int32_t AC_Start(const ACConfig* cfg)

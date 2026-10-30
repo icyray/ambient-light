@@ -1,9 +1,10 @@
-// AmbientCore.h — 公共 C ABI (v1.6, x64 cdecl, 未修饰导出)
+// AmbientCore.h — 公共 C ABI (v1.7, x64 cdecl, 未修饰导出)
 // 合同来源: docs/AmbientCore_API.md (规范定义以**本头文件**为准)。规则:
 //   - 结构体以 structSize 开头, 新增字段只能追加在末尾
 //     (v1.1 增补: ACConfig.colorfix/sfloor; v1.2 增补: ACStatus.ledRgb;
 //      v1.3 增补: ACConfig.audio* 7 字段, ACStatus.audioLevel/audioOk/audioDev;
 //      v1.4 增补: ACConfig.ledRotate;
+//      v1.7 增补: ACConfig.hdrNormalize (HDR 桌面 SDR 归一化, 默认 1);
 //      v1.6 增补: ACConfig.chaseSmoothMode (追光柔化平滑档位: 0=关/1=抑制闪光/2=+时域柔和)
 //      v1.5 加宽: ACMonitorInfo.adapter 32→64 字节 —— 32 字节会把
 //      "NVIDIA GeForce RTX 4060 Laptop GPU" 截成 "…Laptop", 界面上看着像显卡名少了半截)
@@ -125,6 +126,12 @@ typedef struct ACConfig {
     //             逐灯跳变, 代价是轻微拖影 (游戏建议停在 1)
     int32_t  chaseSmoothMode;
 
+    // v1.7 增补: HDR 桌面 SDR 归一化 (每设备, **默认 1 = 开**)
+    //   1 = 允许向系统要 FP16 表面: HDR/广色域桌面上先把线性 scRGB 除以 SDR 白电平再编码成 sRGB,
+    //       使"SDR 内容"的取色与关掉 HDR 时一致 (否则旧路径会整体过曝/发白);
+    //   0 = 只要 BGRA8 表面, 行为与 v1.6 及更早完全一致 (出问题时的逃生门)。
+    int32_t  hdrNormalize;
+
     uint32_t reserved[8];       // 必须置 0
 } ACConfig;
 
@@ -190,6 +197,10 @@ extern "C" {
 
 // 版本: (major<<16)|(minor<<8)|patch
 AC_API uint32_t   AC_Version(void);
+
+// sizeof(ACConfig) —— 给调用方自检布局用 (语言绑定/编译产物版本不一致时,
+// 第一时间失败在断言上, 而不是"配置写进去像没生效")
+AC_API uint32_t   AC_ConfigSize(void);
 
 // 生命周期
 AC_API int32_t    AC_Start(const ACConfig* cfg);        // 异步: 立即返回, 状态经 AC_GetStatus 推进

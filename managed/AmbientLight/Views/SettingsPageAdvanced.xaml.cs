@@ -120,6 +120,7 @@ public partial class SettingsPageAdvanced : Page
         MinBrightnessSlider.Value = Math.Clamp(dev.MinBrightness, 0, 25);
         WaitDispCombo.SelectedIndex = Array.IndexOf(PolicyChoices, dev.WaitDispPolicy) is >= 0 and int i ? i : 0;
         ColorfixToggle.IsChecked = dev.Colorfix;
+        HdrNormToggle.IsChecked = dev.HdrNormalize;
         SfloorSlider.Value = Math.Clamp(dev.Sfloor, 0, 255);
         AutoStartToggle.IsChecked = ConfigStore.App.AutoStart;
         StartMinimizedToggle.IsChecked = ConfigStore.App.StartMinimized;
@@ -212,6 +213,14 @@ public partial class SettingsPageAdvanced : Page
     {
         if (_loading) return;
         ConfigStore.Device.Colorfix = ColorfixToggle.IsChecked == true;
+        App.Instance.ApplyConfigDebounced();
+    }
+
+    private void OnHdrNormChanged(object sender, RoutedEventArgs e)
+    {
+        if (_loading) return;
+        // 改这个值会重建采集会话 (换表面格式), 由核心识别; 界面上不用额外提示
+        ConfigStore.Device.HdrNormalize = HdrNormToggle.IsChecked == true;
         App.Instance.ApplyConfigDebounced();
     }
 

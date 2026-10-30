@@ -239,6 +239,8 @@
     <sys:String x:Key="Adv.MinBright.Desc">将低于该亮度的灯转为暗灰低微光，可以避免灯带熄灭。设置为 0 时允许熄灭灯带</sys:String>
     <sys:String x:Key="Adv.Colorfix.Title">低灰保真修正 (colorfix)</sys:String>
     <sys:String x:Key="Adv.Colorfix.Desc">暗灰色被放大成蓝绿色时开启，按绝对色度门限钳为中性灰</sys:String>
+    <sys:String x:Key="Adv.HdrNorm.Title">HDR 桌面颜色校正</sys:String>
+    <sys:String x:Key="Adv.HdrNorm.Desc">系统开着 HDR 时，先把桌面还原成 SDR 再取色，避免灯带偏亮发白。关掉恢复旧行为</sys:String>
     <sys:String x:Key="Adv.Sfloor.Title">色度噪声门限</sys:String>
     <sys:String x:Key="Adv.Sfloor.Desc">低于该门限视为采样噪声</sys:String>
     <sys:String x:Key="Adv.Group.Misc">屏幕与电源</sys:String>
