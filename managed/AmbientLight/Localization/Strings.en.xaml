@@ -237,7 +237,7 @@
     <sys:String x:Key="Adv.Colorfix.Title">Low-gray fidelity fix (colorfix)</sys:String>
     <sys:String x:Key="Adv.Colorfix.Desc">Turn on if dark grays get amplified into teal; clamps them to neutral gray using an absolute chroma threshold</sys:String>
     <sys:String x:Key="Adv.HdrNorm.Title">HDR desktop color correction</sys:String>
-    <sys:String x:Key="Adv.HdrNorm.Desc">With system HDR on, normalize the desktop back to SDR before sampling so the strip is not washed out. Turn off to restore the old behavior</sys:String>
+    <sys:String x:Key="Adv.HdrNorm.Desc">With system HDR enabled, map colors to SDR before sampling so the strip is not washed out.</sys:String>
     <sys:String x:Key="Adv.Sfloor.Title">Chroma noise threshold</sys:String>
     <sys:String x:Key="Adv.Sfloor.Desc">Anything below this threshold is treated as sampling noise</sys:String>
     <sys:String x:Key="Adv.Group.Misc">Display and power</sys:String>
