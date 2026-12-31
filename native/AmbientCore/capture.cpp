@@ -257,9 +257,10 @@ bool CaptureSession::PickOutput(const Params& p, int* fallback)
 }
 
 // SDR 白电平 → scRGB 除数。
-// DISPLAYCONFIG_SDR_WHITE_LEVEL 的单位是 1/1000 nit, 而 scRGB 的 1.0 = 80 nit,
-// 所以 scale = (raw / 1000) / 80。取不到 / 数值离谱时退回 1.0 (不除) ——
-// 宁可"没修正"也不要整体压暗或爆亮。
+// DISPLAYCONFIG_SDR_WHITE_LEVEL.SDRWhiteLevel 的单位是"80 nit 的倍数 × 1000"
+// (微软文档: 1000 = 80 nit, 2000 = 160 nit) —— 它要的就是 scRGB 里的乘数本身,
+// 所以 scale = raw / 1000 (1000→1.0, 6000→6.0)。
+// 取不到 / 数值离谱时退回 1.0 (不除) —— 宁可"没修正"也不要整体压暗或爆亮。
 static float QuerySdrWhiteScale(const std::wstring& gdi, uint32_t* rawOut)
 {
     if (rawOut) *rawOut = 0;
@@ -289,7 +290,7 @@ static float QuerySdrWhiteScale(const std::wstring& gdi, uint32_t* rawOut)
         if (DisplayConfigGetDeviceInfo(&wl.header) != ERROR_SUCCESS) return 1.0f;
         if (rawOut) *rawOut = wl.SDRWhiteLevel;
 
-        float scale = (float)wl.SDRWhiteLevel / 1000.0f / 80.0f;
+        float scale = (float)wl.SDRWhiteLevel / 1000.0f;
         return (scale >= 1.0f && scale <= 8.0f) ? scale : 1.0f;
     }
     return 1.0f;
@@ -310,9 +311,10 @@ HRESULT CaptureSession::CreateDuplication()
 
     dup_.Reset();
     // 先试 DuplicateOutput1 (Win10 1703+ / DXGI 1.5): 格式表把 FP16 放前面 —— HDR 桌面会
-    // 给我们线性 scRGB, SDR 桌面则回落到 BGRA8 (于是仍是旧行为)。
-    // 关掉归一化开关时直接走老接口, 保证"关 = 和以前完全一样"。
-    if (p_.hdrNormalize) {
+    // 给我们线性 scRGB, SDR 桌面则回落到 BGRA8 (于是走的是旧路径)。
+    // ⚠️ 注意: HDR 桌面上即使走老接口 DuplicateOutput, 拿到的**也是 FP16**
+    //    (Windows 的既定行为) —— 所以"归一化开关"管的是"要不要除白电平", 不是"要不要 FP16"。
+    {
         ComPtr<IDXGIOutput5> out5;
         if (SUCCEEDED(output_.As(&out5))) {
             DXGI_FORMAT fmts[2] = { DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_FORMAT_B8G8R8A8_UNORM };
@@ -341,7 +343,8 @@ HRESULT CaptureSession::CreateDuplication()
 
 void CaptureSession::RefreshWhiteScale(bool force)
 {
-    if (!fp16_ || gdiName_.empty()) { whiteScale_ = 1.0f; return; }
+    // 开关关掉 / 不是 FP16 / 没拿到显示器名: 除数恒为 1.0 (等于"只截断不归一化", 旧行为)
+    if (!fp16_ || !p_.hdrNormalize || gdiName_.empty()) { whiteScale_ = 1.0f; return; }
     ULONGLONG now = GetTickCount64();
     if (!force && now - whiteCheckedMs_ < 1000) return;   // 1s 节流: 跟着"SDR 内容亮度"滑杆走
     whiteCheckedMs_ = now;
@@ -577,7 +580,9 @@ CaptureSession::StepResult CaptureSession::Step(uint32_t timeoutMs, Float4* cols
             tex->GetDesc(&td);
             fp16_ = td.Format == DXGI_FORMAT_R16G16B16A16_FLOAT;
             fmtKnown_ = true;
-            ACLOGI("capture: surface = %s", fp16_ ? "FP16 (scRGB, 归一化开启)" : "BGRA8 (sRGB)");
+            ACLOGI("capture: surface = %s", fp16_ ? "FP16 (scRGB)" : "BGRA8 (sRGB)");
+            if (fp16_ && !p_.hdrNormalize)
+                ACLOGI("capture: HDR 归一化=关 (白电平按 1.0, 等同旧行为)");
             PushRects();                 // 先把 HDR/WS 写进常量缓冲
             RefreshWhiteScale(true);     // 白电平不为 1 时会再 Push 一次
         } else if (fp16_) {

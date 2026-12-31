@@ -36,8 +36,8 @@ struct Params {
     int  ledRotate     = 0;     // 灯序偏移: LED i 用段 (i+rotate) mod N 的取色区 (已钳制)
     bool blackbars     = true;
     int  barlevel      = 3;
-    // HDR 桌面 SDR 归一化: 开 = 向系统要 FP16 表面, 再按 SDR 白电平还原成 SDR (见 capture.cpp);
-    // 关 = 只要 BGRA8, 行为与旧版完全一致。
+    // HDR 桌面 SDR 归一化: 开 = 按 SDR 白电平把 FP16 线性 scRGB 除回 SDR (见 capture.cpp);
+    // 关 = 不除 (白电平按 1.0, 只截断) —— 注意 HDR 桌面上表面**总是** FP16, 与开关无关。
     bool hdrNormalize  = true;
 };
 

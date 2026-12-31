@@ -155,7 +155,7 @@ typedef struct ACConfig {
 
     // HDR 桌面 SDR 归一化：1 = 开（默认），0 = 关。开时允许向系统要 FP16 表面，
     // HDR/广色域桌面上先把线性 scRGB 除以 SDR 白电平再编码成 sRGB（见 §3.10）；
-    // 关 = 只取 BGRA8，行为与 v1.6 及更早完全一致。
+    // 关 = 不做除法（白电平按 1.0，只截断），回到 v1.6 的"整幅过曝"观感。
     int32_t  hdrNormalize;
 
     uint32_t reserved[8];       // 必须置 0（任何非零 → 参数无效）
@@ -422,7 +422,8 @@ AC_Start ──► STARTING ──握手成功──► RUNNING ──► RUNNIN
 
 **问题**：系统开着 HDR / 广色域（Advanced Color）时，桌面是以**线性 scRGB（FP16）**合成的，
 SDR 白不再等于 1.0，而是等于用户在"Windows HDR → SDR 内容亮度"里设的值
-（`DISPLAYCONFIG_SDR_WHITE_LEVEL`，scRGB 标量通常在 1.0~3.0，即 80~240 nit）。
+（`DISPLAYCONFIG_SDR_WHITE_LEVEL` 直接就是这个乘数 × 1000：1000 = 80 nit，2000 = 160 nit，
+常见 1000~6000，即 80~480 nit）。
 只接受 `B8G8R8A8_UNORM` 的老式复制 API 在这种桌面上是**靠裁剪**得到 SDR 的 ——
 线性亮度大约 40% 以上会一起撞白，表现为**整幅过曝、发白、饱和度下降**（SDR 内容也受牵连）。
 
@@ -431,7 +432,7 @@ SDR 白不再等于 1.0，而是等于用户在"Windows HDR → SDR 内容亮度
 1. 申请复制时把格式表给成 `[R16G16B16A16_FLOAT, B8G8R8A8_UNORM]`（`IDXGIOutput5::DuplicateOutput1`）；
    SDR 桌面仍然拿到 BGRA8，**走原路径、逐字节不变**。
 2. 拿到 FP16 表面时，逐采样点做 `clamp(v / sdrWhiteScale)` 再走 sRGB 传递函数，
-   其中 `sdrWhiteScale = max(1.0, SDR白电平 / 80nit)`，每 1 秒重读一次（跟随滑杆）。
+   其中 `sdrWhiteScale = clamp(SDRWhiteLevel / 1000, 1, 8)`，每 1 秒重读一次（跟随滑杆）。
 3. 表面格式**由第一帧纹理的 `GetDesc()` 判定**，不靠"我请求过 FP16"猜 —— 显示模式格式（`ModeDesc`）
    不是纹理格式，这一点历史上踩过。
 
@@ -439,7 +440,9 @@ SDR 白不再等于 1.0，而是等于用户在"Windows HDR → SDR 内容亮度
 真正高于 SDR 白的内容（HDR 游戏高光、HDR 影片）仍会在 1.0 处裁掉 —— 灯带本身只有 8bit。
 因此关掉 HDR 与开着 HDR 看 SDR 内容时，取色结果应当基本一致；这就是验收标准。
 
-**逃生门**：`hdrNormalize = 0` 时完全走老接口（不申请 FP16），行为与 v1.6 一致。
+**逃生门**：`hdrNormalize = 0` 时不做除法（`sdrWhiteScale = 1`，只截断），即回到 v1.6 的
+"整幅过曝"观感。⚠️ 注意 HDR 桌面上即使走老接口 `DuplicateOutput` 拿到的**也是 FP16**（Windows
+的既定行为），所以这个开关管的是"要不要除白电平"，不是"要不要 FP16 表面"。
 
 ---
 
