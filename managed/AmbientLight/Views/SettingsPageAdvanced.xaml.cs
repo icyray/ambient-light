@@ -138,22 +138,21 @@ public partial class SettingsPageAdvanced : Page
         _loading = false;
     }
 
-    /// <summary>页脚版本行: 「AmbientLight x.y.z」指向仓库 (可点), 后半段原生核心版本不可点。
-    /// 用 Inlines 而不是拼一整串 —— 只有前半段是链接。</summary>
+    /// <summary>页脚版本行</summary>
     private void BuildVersionLine(string appVer, uint core)
     {
         string coreVer = $"{(core >> 16) & 0xFF}.{(core >> 8) & 0xFF}.{core & 0xFF}";
         VersionText.Inlines.Clear();
 
-        var link = new Hyperlink(new Run($"AmbientLight {appVer}"))
+        var link = new Hyperlink(new Run($"AmbientLight {appVer} · AmbientCore {coreVer}"))
         {
             NavigateUri = new Uri(UpdateChecker.RepoUrl),
+            TextDecorations = null,
         };
         // 跟随主题的正文色: 整行本来就是压暗的说明文字, 不给它另配一套蓝
         link.SetResourceReference(TextElement.ForegroundProperty, "TextFillColorPrimaryBrush");
         link.RequestNavigate += (_, args) => { OpenInBrowser(args.Uri); args.Handled = true; };
         VersionText.Inlines.Add(link);
-        VersionText.Inlines.Add(new Run($" · AmbientCore {coreVer}"));
     }
 
     private static string CurrentVersion => typeof(SettingsPageAdvanced).Assembly
