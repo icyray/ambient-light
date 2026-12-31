@@ -127,9 +127,11 @@ typedef struct ACConfig {
     int32_t  chaseSmoothMode;
 
     // v1.7 增补: HDR 桌面 SDR 归一化 (每设备, **默认 1 = 开**)
-    //   1 = 允许向系统要 FP16 表面: HDR/广色域桌面上先把线性 scRGB 除以 SDR 白电平再编码成 sRGB,
-    //       使"SDR 内容"的取色与关掉 HDR 时一致 (否则旧路径会整体过曝/发白);
-    //   0 = 只要 BGRA8 表面, 行为与 v1.6 及更早完全一致 (出问题时的逃生门)。
+    //   1 = HDR/广色域桌面上把线性 scRGB 除以 SDR 白电平再编码成 sRGB,
+    //       使"SDR 内容"的取色与关掉 HDR 时一致 (否则会整体过曝/发白);
+    //   0 = 不做除法 (白电平按 1.0, 只截断), 即 v1.6 及更早的"整幅过曝"观感 (逃生门)。
+    //   ⚠️ HDR 桌面上即使走老接口 DuplicateOutput 拿到的也是 FP16 (Windows 既定行为):
+    //      这个开关管的是"要不要除白电平", 不是"要不要 FP16"。
     int32_t  hdrNormalize;
 
     uint32_t reserved[8];       // 必须置 0
